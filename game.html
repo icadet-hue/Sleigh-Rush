@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sleigh Rush: Co-op Platformer</title>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+        }
+
+        body {
+            background: radial-gradient(circle at top, #162b4d 0%, #07101f 100%);
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 12px;
+        }
+
+        canvas {
+            width: 100%;
+            max-width: 800px;
+            height: auto;
+            border: 4px solid #a8dadc;
+            border-radius: 12px;
+            background: linear-gradient(180deg, #09152b 0%, #16325b 65%, #22487a 100%);
+            box-shadow: 0 16px 45px rgba(0, 0, 0, 0.75), 0 0 25px rgba(168, 218, 220, 0.2);
+            display: block;
+        }
+
+        .hud-bar {
+            width: 100%;
+            max-width: 800px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 10px;
+            font-size: 14px;
+            color: #a8dadc;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .touch-controls {
+            display: none;
+            width: 100%;
+            max-width: 800px;
+            justify-content: space-between;
+            margin-top: 14px;
+            gap: 12px;
+        }
+
+        @media (pointer: coarse),
+        (max-width: 768px) {
+            .touch-controls {
+                display: flex;
+            }
+        }
+
+        .touch-group {
+            display: flex;
+            gap: 12px;
+        }
+
+        .touch-btn {
+            background: #1d3557;
+            border: 2px solid #a8dadc;
+            color: #ffb703;
+            font-size: 22px;
+            font-weight: bold;
+            width: 68px;
+            height: 58px;
+            border-radius: 10px;
+            touch-action: manipulation;
+        }
+
+        .touch-btn:active {
+            background: #e63946;
+            color: #fff;
+        }
+
+        button.exit-btn {
+            background: #e63946;
+            color: #fff;
+            border: 1px solid #f1faee;
+            padding: 6px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.15s ease;
+        }
+
+        button.exit-btn:hover {
+            background: #c1121f;
+        }
+    </style>
+</head>
+
+<body>
+
+    <canvas id="gameCanvas" width="800" height="450"></canvas>
+
+    <div class="hud-bar">
+        <div id="roleBadge">Connecting...</div>
+        <div>Controls: <strong>A / D</strong> or <strong>Arrows</strong> to Move, <strong>W / Up / Space</strong> to
+            Jump</div>
+        <button class="exit-btn" id="leaveGameBtn">Leave Game</button>
+    </div>
+
+    <!-- Mobile / Tablet On-Screen Controls -->
+    <div class="touch-controls">
+        <div class="touch-group">
+            <button class="touch-btn" id="btnLeft">◀</button>
+            <button class="touch-btn" id="btnRight">▶</button>
+        </div>
+        <div class="touch-group">
+            <button class="touch-btn" id="btnJump" style="width: 96px;">JUMP</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        ctx.imageSmoothingEnabled = false;
+
+        // --- 1. READ SESSION PARAMETERS FROM LOBBY ---
+        const params = new URLSearchParams(window.location.search);
+        const partyCode = params.get("code") || "LOCAL";
+        const role = params.get("role") || "host";
+        const localPlayerId = params.get("playerId") || "host";
+        let playerRoster;
+        try {
+            playerRoster = JSON.parse(params.get("players") || '[{"id":"host","avatar":"character1"}]');
+        } catch (error) {
+            playerRoster = [{ id: "host", avatar: "character1" }];
+        }
+        if (!Array.isArray(playerRoster) || playerRoster.length === 0) {
+            playerRoster = [{ id: "host", avatar: "character1" }];
+        }
+        playerRoster = playerRoster.slice(0, 10).map((player, index) => ({
+            id: typeof player.id === "string" ? player.id : `player${index + 1}`,
+            avatarId: /^character[1-5]$/.test(player.avatar) ? player.avatar : "character1"
+        }));
+
+        const roleBadge = document.getElementById("roleBadge");
+        roleBadge.textContent = `Party: ${partyCode} | You are ${role === "host" ? "P1 (Host)" : "P2 (Guest)"}`;
+
+        // --- 2. SPRITES, AVATARS & AMBIENT SCENERY ---
+        const palette = {
+            R: "#e63946",
+            Y: "#ffb703",
+            W: "#ffffff",
+            K: "#22223b",
+            G: "#2ec4b6",
+            C: "#4cc9f0",
+            M: "#f72585"
+        };
+
+        const avatarImages = {};
+        for (let i = 1; i <= 5; i++) {
+            const image = new Image();
+            image.src = `character${i}.png`;
+            avatarImages[`character${i}`] = image;
+        }
+
+        const giftSprite = [
+            "..Y..Y..",
+            ".YYYYYY.",
+            "RRRRRRRR",
+            "RRYRRYRR",
+            "RRRRRRRR",
+            "RRYRRYRR",
+            "RRRRRRRR"
+        ];
+
+        const megaGiftSprite = [
+            "...YY...YY...",
+            "..YYYY.YYYY..",
+            ".YYYYYYYYYYY.",
+            "GGGGGGGGGGGGG",
+            "GGGGYYYYYGGGG",
+            "GGGGYYYYYGGGG",
+            "GGGGGGGGGGGGG",
+            "GGGGYYYYYGGGG",
+            "GGGGYYYYYGGGG",
+            "GGGGGGGGGGGGG"
+        ];
+
+        const speedSprite = [
+            "....CCC.",
+            "...CCCC.",
+            "..CCCC..",
+            ".CCCCC..",
+            "CCCCCCC.",
+            "..CCCC..",
+            ".CCCC...",
+            "CCC....."
+        ];
+
+        const magnetSprite = [
+            "MM....MM",
+            "MM....MM",
+            "MM....MM",
+            "MM....MM",
+            "MMMMMMMM",
+            ".MMMMMM.",
+            "..WWWW.."
+        ];
+
+        // Decorative background stars & snowflakes (local visual polish)
+        const stars = Array.from({ length: 34 }, () => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * 240,
+            size: Math.random() < 0.3 ? 3 : 2,
+            phase: Math.random() * Math.PI * 2
+        }));
+
+        const snowflakes = Array.from({ length: 55 }, () => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            r: 1.5 + Math.random() * 2.5,
+            vy: 0.6 + Math.random() * 1.4,
+            drift: Math.random() * Math.PI * 2
+        }));
+
+        function drawPixelSprite(matrix, x, y, pixelSize, flipX = false) {
+            ctx.save();
+            if (flipX) {
+                ctx.translate(x + matrix[0].length * pixelSize, y);
+                ctx.scale(-1, 1);
+                x = 0;
+                y = 0;
+            }
+            for (let r = 0; r < matrix.length; r++) {
+                for (let c = 0; c < matrix[r].length; c++) {
+                    const code = matrix[r][c];
+                    if (code !== "." && palette[code]) {
+                        ctx.fillStyle = palette[code];
+                        ctx.fillRect(x + c * pixelSize, y + r * pixelSize, pixelSize, pixelSize);
+                    }
+                }
+            }
+            ctx.restore();
+        }
+
+        function drawAvatar(player) {
+            const image = avatarImages[player.avatarId] || avatarImages.character1;
+
+            // Active powerup aura under feet
+            if (player.speedTimer > 0 || player.magnetTimer > 0) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.ellipse(
+                    player.x + player.w / 2,
+                    player.y + player.h - 2,
+                    player.w * 0.45,
+                    8,
+                    0,
+                    0,
+                    Math.PI * 2
+                );
+                ctx.fillStyle = player.magnetTimer > 0
+                    ? "rgba(247, 37, 133, 0.45)"
+                    : "rgba(76, 201, 240, 0.45)";
+                ctx.fill();
+                ctx.restore();
+            }
+
+            if (!image.complete || !image.naturalWidth) return;
+            ctx.save();
+            if (player.facing < 0) {
+                ctx.translate(player.x + player.w, player.y);
+                ctx.scale(-1, 1);
+                ctx.drawImage(image, 0, 0, player.w, player.h);
+            } else {
+                ctx.drawImage(image, player.x, player.y, player.w, player.h);
+            }
+            ctx.restore();
+        }
+
+        // --- 3. GAME STATE, PHASES & ENTITIES ---
+        const TARGET_SCORE = 500;
+        const ROUND_TIME = 45;
+        const gravity = 0.6;
+        const AVATAR_SIZE = 64;
+
+        const PHASES = [
+            {
+                number: 1,
+                name: "PHASE 1: WARM-UP",
+                subtitle: "Catch falling presents together!",
+                spawnInterval: 0.78,
+                speedMin: 2.0,
+                speedMax: 3.6,
+                megaChance: 0.12,
+                powerupChance: 0.10,
+                accent: "#a8dadc"
+            },
+            {
+                number: 2,
+                name: "PHASE 2: SLEIGH RUSH",
+                subtitle: "Faster drops & Mega Presents!",
+                spawnInterval: 0.52,
+                speedMin: 2.6,
+                speedMax: 4.5,
+                megaChance: 0.24,
+                powerupChance: 0.16,
+                accent: "#ffb703"
+            },
+            {
+                number: 3,
+                name: "PHASE 3: BLIZZARD FRENZY",
+                subtitle: "Final sprint — grab everything!",
+                spawnInterval: 0.34,
+                speedMin: 3.2,
+                speedMax: 5.4,
+                megaChance: 0.32,
+                powerupChance: 0.20,
+                accent: "#f72585"
+            }
+        ];
+
+        const platforms = [
+            { x: 0, y: 410, w: 800, h: 40 },
+            { x: 90, y: 300, w: 190, h: 16 },
+            { x: 520, y: 300, w: 190, h: 16 },
+            { x: 305, y: 200, w: 190, h: 16 }
+        ];
+
+        function createPlayers() {
+            return playerRoster.map((player, index) => ({
+                id: player.id,
+                x: ((index + 1) * canvas.width / (playerRoster.length + 1)) - (AVATAR_SIZE / 2),
+                y: 330,
+                w: AVATAR_SIZE,
+                h: AVATAR_SIZE,
+                vx: 0,
+                vy: 0,
+                grounded: false,
+                facing: 1,
+                avatarId: player.avatarId,
+                score: 0,
+                speedTimer: 0,
+                magnetTimer: 0
+            }));
+        }
+
+        let gameState = "connecting";
+        let score = 0;
+        let timeLeft = ROUND_TIME;
+        let currentPhase = 1;
+        let phaseBannerTimer = 2.8;
+        let players = createPlayers();
+        let items = [];
+        let popups = [];
+        let nextPopupId = 1;
+        let spawnTimer = 0;
+        let stateSyncTimer = 0;
+        let lastTimestamp = 0;
+
+        function getPhaseConfig(remainingTime) {
+            if (remainingTime > 30) return PHASES[0];
+            if (remainingTime > 15) return PHASES[1];
+            return PHASES[2];
+        }
+
+        function spawnPopup(x, y, text, color) {
+            popups.push({
+                id: nextPopupId++,
+                x,
+                y,
+                text,
+                color,
+                age: 0,
+                duration: 1.0
+            });
+        }
+
+        // --- 4. INPUTS ---
+        const localInput = { left: false, right: false, up: false };
+        const remoteInputs = {};
+
+        function setLocalInput(prop, isDown) {
+            if (localInput[prop] === isDown) return;
+            localInput[prop] = isDown;
+            sendInput();
+        }
+
+        function setKeyInput(code, isDown) {
+            if (code === "KeyA" || code === "ArrowLeft") setLocalInput("left", isDown);
+            if (code === "KeyD" || code === "ArrowRight") setLocalInput("right", isDown);
+            if (code === "KeyW" || code === "ArrowUp" || code === "Space") setLocalInput("up", isDown);
+        }
+
+        window.addEventListener("keydown", (e) => {
+            if (["ArrowLeft", "ArrowRight", "ArrowUp", "Space"].includes(e.code)) e.preventDefault();
+            setKeyInput(e.code, true);
+            if (e.code === "KeyR" && (gameState === "victory" || gameState === "gameOver")) {
+                if (role === "host") resetGame();
+                else sendPacket({ type: "REQUEST_RESET" });
+            }
+        });
+
+        window.addEventListener("keyup", (e) => {
+            if (["ArrowLeft", "ArrowRight", "ArrowUp", "Space"].includes(e.code)) e.preventDefault();
+            setKeyInput(e.code, false);
+        });
+
+        function bindTouch(id, prop) {
+            const el = document.getElementById(id);
+            el.addEventListener("touchstart", (e) => { e.preventDefault(); setLocalInput(prop, true); });
+            el.addEventListener("touchend", (e) => { e.preventDefault(); setLocalInput(prop, false); });
+        }
+        bindTouch("btnLeft", "left");
+        bindTouch("btnRight", "right");
+        bindTouch("btnJump", "up");
+
+        // --- 5. CROSS-DEVICE WEBRTC SYNC (PeerJS) ---
+        const GAME_PEER_PREFIX = "sleighrush-game-v1-";
+        let peer = null;
+        let conn = null;
+        let reconnectTimer = null;
+        let connectedToHost = false;
+        const gameConnections = new Set();
+        const connectionPlayerIds = new Map();
+
+        function sendPacket(payload) {
+            if (conn && conn.open) {
+                conn.send(payload);
+            }
+        }
+
+        function sendInput() {
+            if (role !== "guest") return;
+            sendPacket({
+                type: "INPUT",
+                playerId: localPlayerId,
+                left: localInput.left,
+                right: localInput.right,
+                up: localInput.up
+            });
+        }
+
+        function buildSnapshot() {
+            return {
+                type: "STATE",
+                gameState,
+                score,
+                timeLeft,
+                currentPhase,
+                phaseBannerTimer,
+                players,
+                items,
+                popups
+            };
+        }
+
+        function initNetwork() {
+            if (partyCode === "LOCAL") {
+                gameState = "playing";
+                return;
+            }
+
+            if (role === "host") {
+                peer = new Peer(GAME_PEER_PREFIX + partyCode);
+                peer.on("open", () => {
+                    roleBadge.textContent = `Party: ${partyCode} | Host | ${players.length} player${players.length === 1 ? "" : "s"}`;
+                    gameState = "playing";
+                });
+
+                peer.on("connection", (incoming) => {
+                    gameConnections.add(incoming);
+                    incoming.on("open", () => {
+                        roleBadge.textContent = `Party: ${partyCode} | ${players.length} player${players.length === 1 ? "" : "s"}`;
+                        incoming.send(buildSnapshot());
+                    });
+                    incoming.on("data", (msg) => {
+                        if (msg.type === "GAME_JOIN" && typeof msg.playerId === "string" &&
+                            playerRoster.some(player => player.id === msg.playerId && player.id !== "host")) {
+                            connectionPlayerIds.set(incoming, msg.playerId);
+                            remoteInputs[msg.playerId] = { left: false, right: false, up: false };
+                            broadcastState(true);
+                            return;
+                        }
+                        const playerId = connectionPlayerIds.get(incoming);
+                        if (msg.type === "INPUT" && playerId) {
+                            remoteInputs[playerId] = {
+                                left: Boolean(msg.left),
+                                right: Boolean(msg.right),
+                                up: Boolean(msg.up)
+                            };
+                        } else if (msg.type === "LEAVE" && playerId) {
+                            removePlayer(playerId);
+                            connectionPlayerIds.delete(incoming);
+                        } else if (msg.type === "REQUEST_RESET" && gameState !== "playing") {
+                            resetGame();
+                        }
+                    });
+                    incoming.on("close", () => {
+                        gameConnections.delete(incoming);
+                        const playerId = connectionPlayerIds.get(incoming);
+                        if (playerId) removePlayer(playerId);
+                        connectionPlayerIds.delete(incoming);
+                    });
+                });
+            } else {
+                peer = new Peer();
+                peer.on("open", () => {
+                    connectToHostWithRetry();
+                });
+            }
+
+            peer.on("error", (err) => {
+                roleBadge.textContent = `Party: ${partyCode} | Connection error (${err.type})`;
+                if (role === "guest" && !connectedToHost) scheduleHostReconnect();
+            });
+        }
+
+        function scheduleHostReconnect() {
+            if (reconnectTimer !== null || connectedToHost) return;
+            reconnectTimer = setTimeout(() => {
+                reconnectTimer = null;
+                if (role !== "guest" || !peer || connectedToHost) return;
+                if (conn) {
+                    const failedConn = conn;
+                    conn = null;
+                    failedConn.close();
+                }
+                connectToHostWithRetry();
+            }, 1200);
+        }
+
+        function connectToHostWithRetry() {
+            if (conn && conn.open) return;
+            roleBadge.textContent = `Party: ${partyCode} | Connecting to host...`;
+            conn = peer.connect(GAME_PEER_PREFIX + partyCode, { reliable: true });
+            const attempt = conn;
+
+            attempt.on("open", () => {
+                if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+                reconnectTimer = null;
+                connectedToHost = true;
+                roleBadge.textContent = `Party: ${partyCode} | Connected as ${localPlayerId}`;
+                gameState = "playing";
+                sendPacket({ type: "GAME_JOIN", playerId: localPlayerId });
+                sendInput();
+            });
+
+            attempt.on("data", (msg) => {
+                if (msg.type === "STATE") {
+                    gameState = msg.gameState;
+                    score = Number(msg.score) || 0;
+                    timeLeft = Number(msg.timeLeft) || 0;
+                    currentPhase = Number(msg.currentPhase) || 1;
+                    phaseBannerTimer = Number(msg.phaseBannerTimer) || 0;
+                    players = Array.isArray(msg.players) ? msg.players : players;
+                    items = Array.isArray(msg.items) ? msg.items : items;
+                    popups = Array.isArray(msg.popups) ? msg.popups : popups;
+                } else if (msg.type === "END_GAME") {
+                    window.location.href = "index.html?notice=host-left";
+                }
+            });
+
+            attempt.on("error", (err) => {
+                roleBadge.textContent = `Party: ${partyCode} | Connection error (${err.type})`;
+                if (!connectedToHost) scheduleHostReconnect();
+            });
+
+            attempt.on("close", () => {
+                if (conn !== attempt) return;
+                conn = null;
+                if (connectedToHost) {
+                    window.location.href = "index.html?notice=host-left";
+                } else {
+                    roleBadge.textContent = `Party: ${partyCode} | Waiting for host...`;
+                    scheduleHostReconnect();
+                }
+            });
+            scheduleHostReconnect();
+        }
+
+        function removePlayer(playerId) {
+            players = players.filter(player => player.id !== playerId);
+            playerRoster = playerRoster.filter(player => player.id !== playerId);
+            delete remoteInputs[playerId];
+            roleBadge.textContent = `Party: ${partyCode} | ${players.length} player${players.length === 1 ? "" : "s"}`;
+            broadcastState(true);
+        }
+
+        function broadcastState(force) {
+            if (role !== "host") return;
+            if (!force && stateSyncTimer < 1 / 15) return;
+            stateSyncTimer = 0;
+            const snapshot = buildSnapshot();
+            gameConnections.forEach(connection => {
+                if (connection.open) connection.send(snapshot);
+            });
+        }
+
+        function leaveGame() {
+            if (role === "host") {
+                gameConnections.forEach(connection => {
+                    if (connection.open) connection.send({ type: "END_GAME" });
+                });
+                setTimeout(() => {
+                    if (peer) peer.destroy();
+                    window.location.href = "index.html";
+                }, 120);
+                return;
+            }
+            sendPacket({ type: "LEAVE" });
+            setTimeout(() => {
+                if (peer) peer.destroy();
+                window.location.href = "index.html";
+            }, 120);
+        }
+
+        document.getElementById("leaveGameBtn").onclick = leaveGame;
+
+        function resetGame() {
+            score = 0;
+            timeLeft = ROUND_TIME;
+            currentPhase = 1;
+            phaseBannerTimer = 2.8;
+            items = [];
+            popups = [];
+            players = createPlayers();
+            gameState = "playing";
+            broadcastState(true);
+        }
+
+        // --- 6. SIMULATION & RELAY LOOP ---
+        function applyPlayerPhysics(p, input, dt) {
+            if (p.speedTimer > 0) p.speedTimer = Math.max(0, p.speedTimer - dt);
+            if (p.magnetTimer > 0) p.magnetTimer = Math.max(0, p.magnetTimer - dt);
+
+            const moveSpeed = p.speedTimer > 0 ? 6.6 : 4.5;
+            p.vx = 0;
+            if (input.left) p.vx = -moveSpeed;
+            if (input.right) p.vx = moveSpeed;
+            if (input.up && p.grounded) {
+                p.vy = -12.5;
+                p.grounded = false;
+            }
+
+            p.vy += gravity;
+            if (p.vx !== 0) p.facing = -Math.sign(p.vx);
+            p.x += p.vx;
+            p.y += p.vy;
+
+            if (p.x < 0) p.x = 0;
+            if (p.x + p.w > canvas.width) p.x = canvas.width - p.w;
+
+            p.grounded = false;
+            platforms.forEach(plat => {
+                if (
+                    p.vy >= 0 &&
+                    p.x + p.w > plat.x &&
+                    p.x < plat.x + plat.w &&
+                    p.y + p.h >= plat.y &&
+                    p.y + p.h - p.vy <= plat.y + 8
+                ) {
+                    p.y = plat.y - p.h;
+                    p.vy = 0;
+                    p.grounded = true;
+                }
+            });
+        }
+
+        function spawnFallingEntity(phaseCfg) {
+            const roll = Math.random();
+            if (roll < phaseCfg.powerupChance) {
+                const isMagnet = Math.random() < 0.5;
+                items.push({
+                    x: 20 + Math.random() * (canvas.width - 52),
+                    y: -32,
+                    w: 26,
+                    h: 26,
+                    vy: phaseCfg.speedMin,
+                    type: isMagnet ? "magnet" : "speed"
+                });
+            } else if (roll < phaseCfg.powerupChance + phaseCfg.megaChance) {
+                items.push({
+                    x: 20 + Math.random() * (canvas.width - 64),
+                    y: -44,
+                    w: 40,
+                    h: 32,
+                    vy: phaseCfg.speedMin * 0.9,
+                    type: "megaGift"
+                });
+            } else {
+                items.push({
+                    x: 20 + Math.random() * (canvas.width - 48),
+                    y: -30,
+                    w: 24,
+                    h: 24,
+                    vy: phaseCfg.speedMin + Math.random() * (phaseCfg.speedMax - phaseCfg.speedMin),
+                    type: "gift"
+                });
+            }
+        }
+
+        function updateAmbientSnow(dt, phaseNum) {
+            const speedMult = phaseNum === 3 ? 2.1 : phaseNum === 2 ? 1.4 : 1.0;
+            snowflakes.forEach(flake => {
+                flake.drift += dt * 1.8;
+                flake.y += flake.vy * speedMult;
+                flake.x += Math.sin(flake.drift) * 0.45;
+                if (flake.y > canvas.height) {
+                    flake.y = -5;
+                    flake.x = Math.random() * canvas.width;
+                }
+            });
+        }
+
+        function update(dt) {
+            updateAmbientSnow(dt, currentPhase);
+
+            if (role === "guest") {
+                // Smoothly animate local popups between sync packets
+                for (let i = popups.length - 1; i >= 0; i--) {
+                    popups[i].age += dt;
+                    popups[i].y -= 32 * dt;
+                    if (popups[i].age >= popups[i].duration) popups.splice(i, 1);
+                }
+                return;
+            }
+
+            if (gameState !== "playing") {
+                stateSyncTimer += dt;
+                broadcastState(false);
+                return;
+            }
+
+            stateSyncTimer += dt;
+            let forceSync = false;
+            const prevGameState = gameState;
+
+            if (phaseBannerTimer > 0) {
+                phaseBannerTimer = Math.max(0, phaseBannerTimer - dt);
+            }
+
+            // Phase progression check
+            const phaseCfg = getPhaseConfig(timeLeft);
+            if (phaseCfg.number !== currentPhase) {
+                currentPhase = phaseCfg.number;
+                phaseBannerTimer = 2.8;
+                forceSync = true;
+            }
+
+            players.forEach(player => {
+                const input = player.id === "host"
+                    ? localInput
+                    : remoteInputs[player.id] || { left: false, right: false, up: false };
+                applyPlayerPhysics(player, input, dt);
+            });
+
+            spawnTimer += dt;
+            if (spawnTimer >= phaseCfg.spawnInterval) {
+                spawnTimer = 0;
+                spawnFallingEntity(phaseCfg);
+            }
+
+            // Update floating popups
+            for (let i = popups.length - 1; i >= 0; i--) {
+                popups[i].age += dt;
+                popups[i].y -= 32 * dt;
+                if (popups[i].age >= popups[i].duration) {
+                    popups.splice(i, 1);
+                }
+            }
+
+            // Update falling items & magnet attraction
+            for (let i = items.length - 1; i >= 0; i--) {
+                const item = items[i];
+                item.y += item.vy;
+
+                // Magnet pull effect toward nearest active magnet player
+                players.forEach(p => {
+                    if (p.magnetTimer > 0 && (item.type === "gift" || item.type === "megaGift")) {
+                        const dx = (p.x + p.w / 2) - (item.x + item.w / 2);
+                        const dy = (p.y + p.h / 2) - (item.y + item.h / 2);
+                        const dist = Math.hypot(dx, dy);
+                        if (dist > 1 && dist < 210) {
+                            item.x += (dx / dist) * 230 * dt;
+                            item.y += (dy / dist) * 140 * dt;
+                        }
+                    }
+                });
+
+                const catcher = players.find(p =>
+                    p.x < item.x + item.w &&
+                    p.x + p.w > item.x &&
+                    p.y < item.y + item.h &&
+                    p.y + p.h > item.y
+                );
+
+                if (catcher) {
+                    const popupX = item.x + item.w / 2;
+                    const popupY = item.y;
+
+                    if (item.type === "gift") {
+                        score += 25;
+                        catcher.score = (catcher.score || 0) + 25;
+                        spawnPopup(popupX, popupY, "+25", "#ffb703");
+                    } else if (item.type === "megaGift") {
+                        score += 75;
+                        catcher.score = (catcher.score || 0) + 75;
+                        spawnPopup(popupX, popupY, "+75 MEGA!", "#2ec4b6");
+                    } else if (item.type === "speed") {
+                        catcher.speedTimer = 6.0;
+                        score += 10;
+                        catcher.score = (catcher.score || 0) + 10;
+                        spawnPopup(popupX, popupY, "SPEED +10!", "#4cc9f0");
+                    } else if (item.type === "magnet") {
+                        catcher.magnetTimer = 6.5;
+                        score += 10;
+                        catcher.score = (catcher.score || 0) + 10;
+                        spawnPopup(popupX, popupY, "MAGNET +10!", "#f72585");
+                    }
+
+                    forceSync = true;
+                    items.splice(i, 1);
+                } else if (item.y > canvas.height) {
+                    items.splice(i, 1);
+                }
+            }
+
+            timeLeft -= dt;
+            if (timeLeft <= 0) {
+                timeLeft = 0;
+                gameState = score >= TARGET_SCORE ? "victory" : "gameOver";
+            } else if (score >= TARGET_SCORE) {
+                gameState = "victory";
+            }
+
+            broadcastState(forceSync || gameState !== prevGameState);
+        }
+
+        // --- 7. RENDER LOOP ---
+        function drawBackground() {
+            // Twinkling stars
+            const now = performance.now() / 500;
+            stars.forEach(s => {
+                const alpha = 0.35 + 0.55 * Math.abs(Math.sin(now + s.phase));
+                ctx.fillStyle = `rgba(241, 250, 238, ${alpha.toFixed(2)})`;
+                ctx.fillRect(s.x, s.y, s.size, s.size);
+            });
+
+            // Soft moon glow
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(690, 75, 28, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(255, 243, 176, 0.9)";
+            ctx.shadowColor = "#ffb703";
+            ctx.shadowBlur = 22;
+            ctx.fill();
+            ctx.restore();
+
+            // Distant snowy mountains & pine silhouettes
+            ctx.fillStyle = "#102542";
+            ctx.beginPath();
+            ctx.moveTo(0, 410);
+            ctx.lineTo(140, 270);
+            ctx.lineTo(310, 410);
+            ctx.lineTo(480, 250);
+            ctx.lineTo(660, 410);
+            ctx.lineTo(800, 295);
+            ctx.lineTo(800, 410);
+            ctx.closePath();
+            ctx.fill();
+
+            // Ambient snow behind foreground
+            ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
+            snowflakes.forEach(flake => {
+                ctx.beginPath();
+                ctx.arc(flake.x, flake.y, flake.r, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        function drawPlatforms() {
+            platforms.forEach((plat, idx) => {
+                // Main snow block
+                ctx.fillStyle = "#f1faee";
+                ctx.fillRect(plat.x, plat.y, plat.w, plat.h);
+
+                // Ice underside shadow
+                ctx.fillStyle = "#8ecae6";
+                ctx.fillRect(plat.x, plat.y + plat.h - 6, plat.w, 6);
+
+                // Candy-cane trim accent on floating ledges
+                if (idx > 0) {
+                    for (let sx = plat.x + 6; sx < plat.x + plat.w - 10; sx += 18) {
+                        ctx.fillStyle = "#e63946";
+                        ctx.fillRect(sx, plat.y, 8, 4);
+                    }
+                }
+            });
+        }
+
+        function drawHUD() {
+            const phaseCfg = PHASES[currentPhase - 1] || PHASES[0];
+
+            // Top translucent HUD bar
+            ctx.fillStyle = "rgba(9, 21, 43, 0.65)";
+            ctx.fillRect(12, 10, canvas.width - 24, 44);
+            ctx.strokeStyle = "rgba(168, 218, 220, 0.35)";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(12, 10, canvas.width - 24, 44);
+
+            // Team Score + Progress Bar
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 17px 'Courier New'";
+            ctx.fillText(`Team: ${score}/${TARGET_SCORE}`, 24, 30);
+
+            const barX = 24;
+            const barY = 37;
+            const barW = 190;
+            const barH = 8;
+            ctx.fillStyle = "rgba(255,255,255,0.18)";
+            ctx.fillRect(barX, barY, barW, barH);
+            const pct = Math.min(1, score / TARGET_SCORE);
+            ctx.fillStyle = pct >= 1 ? "#2ec4b6" : "#ffb703";
+            ctx.fillRect(barX, barY, barW * pct, barH);
+
+            // Phase badge in center
+            ctx.textAlign = "center";
+            ctx.fillStyle = phaseCfg.accent;
+            ctx.font = "bold 15px 'Courier New'";
+            ctx.fillText(phaseCfg.name, canvas.width / 2, 37);
+
+            // Timer on right
+            ctx.textAlign = "right";
+            ctx.fillStyle = timeLeft <= 10 ? "#e63946" : "#ffffff";
+            ctx.font = "bold 19px 'Courier New'";
+            ctx.fillText(`Time: ${Math.ceil(timeLeft)}s`, canvas.width - 24, 38);
+            ctx.textAlign = "left";
+
+            // Phase transition banner
+            if (phaseBannerTimer > 0 && gameState === "playing") {
+                const alpha = Math.min(1, phaseBannerTimer * 1.4);
+                ctx.save();
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = "rgba(9, 21, 43, 0.82)";
+                ctx.fillRect(canvas.width / 2 - 210, 74, 420, 54);
+                ctx.strokeStyle = phaseCfg.accent;
+                ctx.lineWidth = 2;
+                ctx.strokeRect(canvas.width / 2 - 210, 74, 420, 54);
+
+                ctx.textAlign = "center";
+                ctx.fillStyle = phaseCfg.accent;
+                ctx.font = "bold 20px 'Courier New'";
+                ctx.fillText(phaseCfg.name, canvas.width / 2, 98);
+                ctx.fillStyle = "#f1faee";
+                ctx.font = "13px 'Courier New'";
+                ctx.fillText(phaseCfg.subtitle, canvas.width / 2, 118);
+                ctx.restore();
+            }
+        }
+
+        function drawScoreboard() {
+            const won = gameState === "victory";
+            ctx.fillStyle = "rgba(7, 16, 31, 0.9)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Card container
+            const cardW = 540;
+            const cardH = 360;
+            const cardX = (canvas.width - cardW) / 2;
+            const cardY = (canvas.height - cardH) / 2;
+
+            ctx.fillStyle = "#122645";
+            ctx.fillRect(cardX, cardY, cardW, cardH);
+            ctx.strokeStyle = won ? "#ffb703" : "#e63946";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+            ctx.textAlign = "center";
+            ctx.fillStyle = won ? "#ffb703" : "#e63946";
+            ctx.font = "bold 30px 'Courier New'";
+            ctx.fillText(won ? "PRESENT GOAL REACHED!" : "TIME'S UP!", canvas.width / 2, cardY + 44);
+
+            ctx.fillStyle = "#a8dadc";
+            ctx.font = "bold 18px 'Courier New'";
+            ctx.fillText(`Total Team Score: ${score} / ${TARGET_SCORE}`, canvas.width / 2, cardY + 74);
+
+            // Ranked player scoreboard
+            const ranked = players
+                .map((p, idx) => ({ ...p, originalIndex: idx, individualScore: Number(p.score) || 0 }))
+                .sort((a, b) => b.individualScore - a.individualScore);
+
+            const rowStartY = cardY + 100;
+            const maxVisible = Math.min(ranked.length, 5);
+
+            for (let i = 0; i < maxVisible; i++) {
+                const entry = ranked[i];
+                const rowY = rowStartY + i * 38;
+                const isTop = i === 0 && entry.individualScore > 0;
+
+                ctx.fillStyle = isTop ? "rgba(255, 183, 3, 0.16)" : "rgba(255, 255, 255, 0.06)";
+                ctx.fillRect(cardX + 28, rowY, cardW - 56, 32);
+
+                // Rank & Player tag
+                ctx.textAlign = "left";
+                ctx.fillStyle = isTop ? "#ffb703" : "#f1faee";
+                ctx.font = "bold 16px 'Courier New'";
+                const label = `P${entry.originalIndex + 1}${entry.id === "host" ? " (Host)" : ""}`;
+                ctx.fillText(`#${i + 1}  ${label}`, cardX + 42, rowY + 21);
+
+                // Mini avatar icon
+                const img = avatarImages[entry.avatarId] || avatarImages.character1;
+                if (img.complete && img.naturalWidth) {
+                    ctx.drawImage(img, cardX + 245, rowY + 3, 26, 26);
+                }
+
+                // Individual score
+                ctx.textAlign = "right";
+                ctx.fillStyle = isTop ? "#2ec4b6" : "#ffffff";
+                ctx.fillText(`${entry.individualScore} pts`, cardX + cardW - 42, rowY + 21);
+            }
+
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#a8dadc";
+            ctx.font = "15px 'Courier New'";
+            ctx.fillText(
+                role === "host" ? "Press [R] to play again or Leave Game" : "Waiting for host to restart or Leave Game",
+                canvas.width / 2,
+                cardY + cardH - 18
+            );
+            ctx.textAlign = "left";
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            drawBackground();
+            drawPlatforms();
+
+            // Players + live individual mini-score tag
+            players.forEach((p, index) => {
+                drawAvatar(p);
+                ctx.fillStyle = p.id === "host" ? "#ffb703" : "#a8dadc";
+                ctx.font = "bold 12px 'Courier New'";
+                ctx.textAlign = "center";
+                ctx.fillText(`P${index + 1} (${p.score || 0})`, p.x + p.w / 2, p.y - 6);
+                ctx.textAlign = "left";
+            });
+
+            // Falling gifts & powerups
+            items.forEach(item => {
+                if (item.type === "gift") {
+                    drawPixelSprite(giftSprite, item.x, item.y, 3);
+                } else if (item.type === "megaGift") {
+                    // Subtle golden glow behind larger present
+                    ctx.save();
+                    ctx.shadowColor = "#2ec4b6";
+                    ctx.shadowBlur = 12;
+                    drawPixelSprite(megaGiftSprite, item.x, item.y, 3);
+                    ctx.restore();
+                } else if (item.type === "speed") {
+                    drawPixelSprite(speedSprite, item.x, item.y, 3.2);
+                } else if (item.type === "magnet") {
+                    drawPixelSprite(magnetSprite, item.x, item.y, 3.2);
+                }
+            });
+
+            // Floating score popups
+            popups.forEach(pop => {
+                const alpha = Math.max(0, 1 - pop.age / pop.duration);
+                ctx.save();
+                ctx.globalAlpha = alpha;
+                ctx.font = "bold 16px 'Courier New'";
+                ctx.textAlign = "center";
+                ctx.fillStyle = "#09152b";
+                ctx.fillText(pop.text, pop.x + 1.5, pop.y + 1.5);
+                ctx.fillStyle = pop.color;
+                ctx.fillText(pop.text, pop.x, pop.y);
+                ctx.restore();
+            });
+
+            drawHUD();
+
+            // Overlays
+            if (gameState === "connecting") {
+                ctx.fillStyle = "rgba(11, 25, 44, 0.85)";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.textAlign = "center";
+                ctx.fillStyle = "#ffb703";
+                ctx.font = "bold 28px 'Courier New'";
+                ctx.fillText("Connecting to Party Host...", canvas.width / 2, 225);
+                ctx.textAlign = "left";
+            } else if (gameState === "victory" || gameState === "gameOver") {
+                drawScoreboard();
+            }
+        }
+
+        function gameLoop(timestamp) {
+            const dt = Math.min(0.05, (timestamp - lastTimestamp) / 1000 || 0);
+            lastTimestamp = timestamp;
+            update(dt);
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        initNetwork();
+        requestAnimationFrame(gameLoop);
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sleigh Rush — Multiplayer Lobby</title>
+    <!-- PeerJS for cross-device WebRTC multiplayer without a custom server -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Courier New', Courier, monospace;
+        }
+
+        body {
+            background: linear-gradient(180deg, #0b192c 0%, #1d3557 100%);
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 16px;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 780px;
+            background: rgba(11, 25, 44, 0.94);
+            border: 4px solid #a8dadc;
+            border-radius: 10px;
+            padding: 28px;
+            text-align: center;
+            box-shadow: 0 12px 35px rgba(0, 0, 0, 0.6);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        h1 {
+            font-size: 38px;
+            color: #ffb703;
+            text-shadow: 3px 3px 0px #e63946;
+            margin-bottom: 6px;
+        }
+
+        h2 {
+            font-size: 24px;
+            color: #a8dadc;
+            margin-bottom: 14px;
+        }
+
+        p.subtitle {
+            color: #f1faee;
+            margin-bottom: 24px;
+            font-size: 14px;
+        }
+
+        .menu-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        @media (max-width: 640px) {
+            .menu-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .panel {
+            background: rgba(29, 53, 87, 0.85);
+            border: 2px solid #457b9d;
+            border-radius: 8px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .panel h3 {
+            color: #ffb703;
+            margin-bottom: 10px;
+            font-size: 18px;
+        }
+
+        button {
+            background: #e63946;
+            color: #fff;
+            border: 2px solid #f1faee;
+            padding: 11px 16px;
+            font-size: 15px;
+            font-weight: bold;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: transform 0.1s, background 0.15s;
+        }
+
+        button:hover:not(:disabled) {
+            background: #ff4d5a;
+            transform: translateY(-2px);
+        }
+
+        button:disabled {
+            background: #555;
+            border-color: #888;
+            color: #aaa;
+            cursor: not-allowed;
+        }
+
+        button.secondary {
+            background: #2a9d8f;
+        }
+
+        button.secondary:hover:not(:disabled) {
+            background: #38b2a3;
+        }
+
+        button.small {
+            padding: 6px 10px;
+            font-size: 13px;
+        }
+
+        input {
+            background: #0b192c;
+            border: 2px solid #a8dadc;
+            color: #ffb703;
+            padding: 8px 12px;
+            font-size: 16px;
+            font-weight: bold;
+            text-align: center;
+            text-transform: uppercase;
+            border-radius: 6px;
+            width: 130px;
+            letter-spacing: 2px;
+        }
+
+        .join-row {
+            display: flex;
+            gap: 8px;
+            justify-content: center;
+            margin-bottom: 14px;
+        }
+
+        .open-games-list {
+            background: #0b192c;
+            border: 1px solid #457b9d;
+            border-radius: 6px;
+            height: 120px;
+            overflow-y: auto;
+            padding: 8px;
+            text-align: left;
+            font-size: 13px;
+        }
+
+        .game-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 8px;
+            border-bottom: 1px solid #1d3557;
+        }
+
+        .game-item:last-child {
+            border-bottom: none;
+        }
+
+        .code-banner {
+            background: #1d3557;
+            border: 2px dashed #ffb703;
+            padding: 10px 18px;
+            border-radius: 8px;
+            margin: 0 auto 20px;
+            display: inline-flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .code-banner span {
+            font-size: 26px;
+            font-weight: bold;
+            color: #ffb703;
+            letter-spacing: 3px;
+        }
+
+        .avatar-grid {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 14px;
+            margin-bottom: 22px;
+        }
+
+        .avatar-card {
+            background: #1d3557;
+            border: 3px solid #457b9d;
+            border-radius: 8px;
+            padding: 12px;
+            width: 130px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .avatar-card:hover {
+            border-color: #a8dadc;
+            transform: translateY(-3px);
+        }
+
+        .avatar-card.selected {
+            border-color: #ffb703;
+            background: #274978;
+            box-shadow: 0 0 12px rgba(255, 183, 3, 0.5);
+        }
+
+        .avatar-name {
+            font-size: 14px;
+            font-weight: bold;
+            color: #f1faee;
+        }
+
+        .party-slots {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 10px;
+            margin: 0 auto 20px;
+            max-width: 700px;
+        }
+
+        .slot {
+            background: rgba(29, 53, 87, 0.7);
+            border: 2px solid #457b9d;
+            border-radius: 6px;
+            padding: 12px;
+            font-size: 14px;
+        }
+
+        .slot.active {
+            border-color: #2a9d8f;
+        }
+
+        .lobby-actions {
+            display: flex;
+            justify-content: center;
+            gap: 12px;
+        }
+
+        .status-msg {
+            color: #ffb703;
+            font-size: 13px;
+            min-height: 20px;
+            margin-top: 12px;
+        }
+
+        .avatar-card img {
+            width: 80px;
+            height: 80px;
+            object-fit: contain;
+            image-rendering: pixelated;
+            display: block;
+            margin: 0 auto 8px;
+        }
+
+        .slot {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            min-height: 60px;
+        }
+
+        .slot img {
+            width: 36px;
+            height: 36px;
+            object-fit: contain;
+            image-rendering: pixelated;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <!-- SCREEN 1: START MENU -->
+        <div id="startScreen">
+            <h1>SLEIGH RUSH</h1>
+            <p class="subtitle">A festive platformer for up to 10 players. Collect as many presents as you can!</p>
+
+            <div class="menu-grid">
+                <div class="panel">
+                    <div>
+                        <h3>Start a Party</h3>
+                        <p style="font-size: 13px; color: #a8dadc; margin-bottom: 16px;">
+                            Create a room, start solo, or share the 5-letter code with up to 9 friends.
+                        </p>
+                    </div>
+                    <button id="createPartyBtn">Create Party</button>
+                </div>
+
+                <div class="panel">
+                    <div>
+                        <h3>Join a Waiting Game</h3>
+                        <div class="join-row">
+                            <input type="text" id="joinCodeInput" maxlength="5" placeholder="CODE" aria-label="Party code" />
+                            <button id="joinByCodeBtn" class="secondary">Join</button>
+                        </div>
+                        <div style="font-size: 12px; color: #a8dadc; margin-bottom: 6px; text-align: left;">Open Waiting Games:</div>
+                        <div id="openGamesList" class="open-games-list">
+                            <div style="color: #888; text-align: center; padding-top: 38px;">
+                                Loading waiting rooms...
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div id="startStatus" class="status-msg"></div>
+        </div>
+
+        <!-- SCREEN 2: AVATAR SELECTION & LOBBY -->
+        <div id="lobbyScreen" class="hidden">
+            <h2>Party Lobby <span id="partyCount"></span></h2>
+
+            <div class="code-banner">
+                <div style="font-size: 13px; color: #a8dadc;">PARTY CODE:</div>
+                <span id="displayPartyCode">-----</span>
+                <button id="copyCodeBtn" class="small secondary">Copy Code</button>
+            </div>
+
+            <h3 style="color:#ffb703; margin-bottom:10px;">Choose your avatar</h3>
+            <div id="avatarGrid" class="avatar-grid"></div>
+            <h3 style="color:#ffb703; margin-bottom:10px;">Players</h3>
+            <div id="partyRoster" class="party-slots"></div>
+
+            <div class="lobby-actions">
+                <button id="leaveLobbyBtn" style="background: #457b9d;">Leave Party</button>
+                <button id="startGameBtn" disabled>Waiting for Host...</button>
+            </div>
+            <div id="lobbyStatus" class="status-msg"></div>
+        </div>
+    </div>
+
+    <script>
+        const ROOM_PREFIX = "sleighrush-v1-";
+        const LOBBY_INDEX_URL = "https://ntfy.sh/sleighrush_open_lobbies_v1/json?poll=1&since=10m";
+        const LOBBY_PUBLISH_URL = "https://ntfy.sh/sleighrush_open_lobbies_v1";
+        const MAX_PLAYERS = 10;
+        const AVATARS = Array.from({ length: 5 }, (_, i) => ({
+            id: `character${i + 1}`,
+            name: `Character ${i + 1}`,
+            image: `character${i + 1}.png`
+        }));
+
+        let peer = null;
+        let conn = null;
+        let announceTimer = null;
+        let nextPlayerNumber = 2;
+        const connections = new Map();
+        const connectionPlayers = new Map();
+        let partyState = {
+            code: null,
+            role: null,
+            myPlayerId: null,
+            players: [],
+            started: false
+        };
+
+        const startScreen = document.getElementById("startScreen");
+        const lobbyScreen = document.getElementById("lobbyScreen");
+        const openGamesList = document.getElementById("openGamesList");
+        const joinCodeInput = document.getElementById("joinCodeInput");
+        const displayPartyCode = document.getElementById("displayPartyCode");
+        const avatarGrid = document.getElementById("avatarGrid");
+        const partyRoster = document.getElementById("partyRoster");
+        const partyCount = document.getElementById("partyCount");
+        const startGameBtn = document.getElementById("startGameBtn");
+        const startStatus = document.getElementById("startStatus");
+        const lobbyStatus = document.getElementById("lobbyStatus");
+
+        function generatePartyCode() {
+            const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+            let code = "";
+            for (let i = 0; i < 5; i++) code += chars[Math.floor(Math.random() * chars.length)];
+            return code;
+        }
+
+        function getAvatar(avatarId) {
+            return AVATARS.find(avatar => avatar.id === avatarId) || AVATARS[0];
+        }
+
+        async function fetchOpenGames() {
+            try {
+                const res = await fetch(LOBBY_INDEX_URL);
+                if (!res.ok) throw new Error(`Lobby list request failed (${res.status})`);
+                const text = await res.text();
+                const activeRooms = {};
+                text.trim().split("\n").filter(Boolean).forEach(line => {
+                    try {
+                        const data = JSON.parse(JSON.parse(line).message);
+                        if (data.status === "open" && Date.now() - data.ts < 25000) {
+                            activeRooms[data.code] = data;
+                        } else if (data.status === "closed") {
+                            delete activeRooms[data.code];
+                        }
+                    } catch (error) {
+                        console.warn("Skipping an invalid room listing.", error);
+                    }
+                });
+                renderOpenGames(Object.values(activeRooms));
+            } catch (error) {
+                openGamesList.textContent = "Enter a party code above to join.";
+            }
+        }
+
+        function renderOpenGames(rooms) {
+            openGamesList.replaceChildren();
+            if (rooms.length === 0) {
+                openGamesList.textContent = "No public rooms waiting right now.";
+                return;
+            }
+            rooms.forEach(room => {
+                const row = document.createElement("div");
+                row.className = "game-item";
+                const label = document.createElement("span");
+                label.textContent = `${room.code} — ${room.players || 1}/${MAX_PLAYERS} players`;
+                const button = document.createElement("button");
+                button.className = "small secondary";
+                button.textContent = "Join";
+                button.onclick = () => joinParty(room.code);
+                row.append(label, button);
+                openGamesList.appendChild(row);
+            });
+        }
+
+        function publishRoomStatus(status) {
+            if (partyState.role !== "host" || !partyState.code) return;
+            fetch(LOBBY_PUBLISH_URL, {
+                method: "POST",
+                body: JSON.stringify({
+                    code: partyState.code,
+                    hostAvatar: getAvatar(partyState.players[0]?.avatar).name,
+                    players: partyState.players.length,
+                    status,
+                    ts: Date.now()
+                })
+            }).catch(error => console.warn("Could not publish party status.", error));
+        }
+
+        function buildAvatarCards() {
+            avatarGrid.replaceChildren();
+            AVATARS.forEach(avatar => {
+                const card = document.createElement("div");
+                card.className = "avatar-card";
+                card.dataset.id = avatar.id;
+                const image = document.createElement("img");
+                image.src = avatar.image;
+                image.alt = avatar.name;
+                const label = document.createElement("div");
+                label.className = "avatar-name";
+                label.textContent = avatar.name;
+                card.append(image, label);
+                card.onclick = () => selectAvatar(avatar.id);
+                avatarGrid.appendChild(card);
+            });
+        }
+
+        function broadcastLobbyState() {
+            connections.forEach((connection, playerId) => {
+                if (connection.open) {
+                    connection.send({
+                        type: "LOBBY_SYNC",
+                        players: partyState.players,
+                        playerId
+                    });
+                }
+            });
+        }
+
+        function updateLobbyUI() {
+            displayPartyCode.textContent = partyState.code || "-----";
+            const myPlayer = partyState.players.find(player => player.id === partyState.myPlayerId);
+            document.querySelectorAll(".avatar-card").forEach(card => {
+                card.classList.toggle("selected", card.dataset.id === myPlayer?.avatar);
+            });
+            partyCount.textContent = `(${partyState.players.length}/${MAX_PLAYERS})`;
+            partyRoster.replaceChildren();
+            partyState.players.forEach((player, index) => {
+                const slot = document.createElement("div");
+                slot.className = "slot active";
+                const image = document.createElement("img");
+                const avatar = getAvatar(player.avatar);
+                image.src = avatar.image;
+                image.alt = avatar.name;
+                const label = document.createElement("span");
+                label.textContent = `${player.id === "host" ? "Host" : `Player ${index + 1}`}${player.id === partyState.myPlayerId ? " (You)" : ""}`;
+                slot.append(image, label);
+                partyRoster.appendChild(slot);
+            });
+
+            if (partyState.role === "host") {
+                startGameBtn.disabled = partyState.started;
+                startGameBtn.textContent = partyState.players.length === 1
+                    ? "Start Solo"
+                    : `Start Game (${partyState.players.length}/${MAX_PLAYERS})`;
+            } else {
+                startGameBtn.disabled = true;
+                startGameBtn.textContent = "Waiting for Host to Start...";
+            }
+        }
+
+        function selectAvatar(avatarId) {
+            const player = partyState.players.find(candidate => candidate.id === partyState.myPlayerId);
+            if (!player || !AVATARS.some(avatar => avatar.id === avatarId)) return;
+            player.avatar = avatarId;
+            if (partyState.role === "host") broadcastLobbyState();
+            else if (conn && conn.open) conn.send({ type: "GUEST_AVATAR", avatar: avatarId });
+            updateLobbyUI();
+        }
+
+        function setupHostConnection(incomingConn) {
+            incomingConn.on("open", () => {
+                if (partyState.started || partyState.players.length >= MAX_PLAYERS) {
+                    incomingConn.send({ type: "PARTY_CLOSED" });
+                    incomingConn.close();
+                    return;
+                }
+                const playerId = `player${nextPlayerNumber++}`;
+                connectionPlayers.set(incomingConn, playerId);
+                connections.set(playerId, incomingConn);
+                partyState.players.push({ id: playerId, avatar: AVATARS[(partyState.players.length) % AVATARS.length].id });
+                incomingConn.send({ type: "LOBBY_SYNC", players: partyState.players, playerId });
+                broadcastLobbyState();
+                lobbyStatus.textContent = `${partyState.players.length} of ${MAX_PLAYERS} players in the party.`;
+                updateLobbyUI();
+                publishRoomStatus(partyState.players.length >= MAX_PLAYERS ? "closed" : "open");
+            });
+            incomingConn.on("data", message => {
+                const playerId = connectionPlayers.get(incomingConn);
+                if (message.type === "GUEST_AVATAR" && playerId && AVATARS.some(avatar => avatar.id === message.avatar)) {
+                    const player = partyState.players.find(candidate => candidate.id === playerId);
+                    if (player) player.avatar = message.avatar;
+                    broadcastLobbyState();
+                    updateLobbyUI();
+                }
+            });
+            incomingConn.on("close", () => {
+                const playerId = connectionPlayers.get(incomingConn);
+                if (!playerId) return;
+                connectionPlayers.delete(incomingConn);
+                connections.delete(playerId);
+                partyState.players = partyState.players.filter(player => player.id !== playerId);
+                broadcastLobbyState();
+                updateLobbyUI();
+                lobbyStatus.textContent = `A player left. ${partyState.players.length} of ${MAX_PLAYERS} players remain.`;
+                publishRoomStatus("open");
+            });
+        }
+
+        function hostParty() {
+            const code = generatePartyCode();
+            startStatus.textContent = "Creating party room...";
+            peer = new Peer(ROOM_PREFIX + code);
+            peer.on("open", () => {
+                partyState = {
+                    code,
+                    role: "host",
+                    myPlayerId: "host",
+                    players: [{ id: "host", avatar: "character1" }],
+                    started: false
+                };
+                nextPlayerNumber = 2;
+                startStatus.textContent = "";
+                startScreen.classList.add("hidden");
+                lobbyScreen.classList.remove("hidden");
+                buildAvatarCards();
+                updateLobbyUI();
+                lobbyStatus.textContent = "Share the code, choose your avatar, or start a solo game.";
+                publishRoomStatus("open");
+                announceTimer = setInterval(() => {
+                    if (!partyState.started) publishRoomStatus(partyState.players.length >= MAX_PLAYERS ? "closed" : "open");
+                }, 8000);
+            });
+            peer.on("connection", setupHostConnection);
+            peer.on("error", error => {
+                startStatus.textContent = `Network error creating room: ${error.type}`;
+            });
+        }
+
+        function joinParty(rawCode) {
+            const code = rawCode.trim().toUpperCase();
+            if (code.length !== 5) {
+                startStatus.textContent = "Enter a valid 5-character party code.";
+                return;
+            }
+            startStatus.textContent = `Connecting to party ${code}...`;
+            peer = new Peer();
+            let joinConn = null;
+            let joinRetryTimer = null;
+            let joined = false;
+
+            function scheduleJoinRetry(message) {
+                if (joined || joinRetryTimer !== null) return;
+                startStatus.textContent = message;
+                joinRetryTimer = setTimeout(() => {
+                    joinRetryTimer = null;
+                    if (joined) return;
+                    if (joinConn) {
+                        const failedConn = joinConn;
+                        joinConn = null;
+                        failedConn.close();
+                    }
+                    attemptJoin();
+                }, 1200);
+            }
+
+            function attemptJoin() {
+                if (joined || !peer || peer.destroyed) return;
+                joinConn = peer.connect(ROOM_PREFIX + code, { reliable: true });
+                const attempt = joinConn;
+                attempt.on("open", () => {
+                    if (joinConn !== attempt) {
+                        attempt.close();
+                        return;
+                    }
+                    joined = true;
+                    conn = attempt;
+                    if (joinRetryTimer !== null) clearTimeout(joinRetryTimer);
+                    joinRetryTimer = null;
+                    partyState = { code, role: "guest", myPlayerId: null, players: [], started: false };
+                    startStatus.textContent = "";
+                    startScreen.classList.add("hidden");
+                    lobbyScreen.classList.remove("hidden");
+                    buildAvatarCards();
+                    lobbyStatus.textContent = "Connected! Choose your avatar while the host waits.";
+                    updateLobbyUI();
+                });
+                attempt.on("data", message => {
+                    if (message.type === "LOBBY_SYNC") {
+                        partyState.players = message.players;
+                        if (message.playerId) partyState.myPlayerId = message.playerId;
+                        updateLobbyUI();
+                    } else if (message.type === "LAUNCH_GAME") {
+                        redirectToGame(message.players, partyState.myPlayerId);
+                    } else if (message.type === "PARTY_CLOSED") {
+                        leaveToStart("The host closed the party.");
+                    }
+                });
+                attempt.on("error", error => scheduleJoinRetry(`Connection failed (${error.type}); retrying...`));
+                attempt.on("close", () => {
+                    if (joinConn !== attempt) return;
+                    if (joined) leaveToStart("The host closed the party.");
+                    else scheduleJoinRetry("Host not ready yet; retrying...");
+                });
+                scheduleJoinRetry("Host not ready yet; retrying...");
+            }
+
+            peer.on("open", attemptJoin);
+            peer.on("error", error => {
+                if (!joined) scheduleJoinRetry(`Party connection error (${error.type}); retrying...`);
+            });
+        }
+
+        function redirectToGame(players, playerId, solo = false) {
+            clearInterval(announceTimer);
+            const params = new URLSearchParams({
+                code: solo ? "LOCAL" : partyState.code,
+                role: partyState.role,
+                playerId: playerId || "host",
+                players: JSON.stringify(players)
+            });
+            window.location.href = `game.html?${params.toString()}`;
+        }
+
+        function leaveToStart(message) {
+            clearInterval(announceTimer);
+            if (peer) peer.destroy();
+            peer = null;
+            conn = null;
+            lobbyScreen.classList.add("hidden");
+            startScreen.classList.remove("hidden");
+            startStatus.textContent = message || "";
+            partyState = { code: null, role: null, myPlayerId: null, players: [], started: false };
+            fetchOpenGames();
+        }
+
+        document.getElementById("createPartyBtn").onclick = hostParty;
+        document.getElementById("joinByCodeBtn").onclick = () => joinParty(joinCodeInput.value);
+        document.getElementById("copyCodeBtn").onclick = async () => {
+            try {
+                await navigator.clipboard.writeText(partyState.code);
+                lobbyStatus.textContent = `Copied code "${partyState.code}" to clipboard!`;
+            } catch (error) {
+                lobbyStatus.textContent = "Copy failed. Select and copy the party code above.";
+            }
+        };
+        document.getElementById("leaveLobbyBtn").onclick = () => {
+            publishRoomStatus("closed");
+            if (partyState.role === "host") {
+                connections.forEach(connection => {
+                    if (connection.open) connection.send({ type: "PARTY_CLOSED" });
+                });
+                setTimeout(() => leaveToStart("You left the party."), 120);
+            } else {
+                leaveToStart("You left the party.");
+            }
+        };
+        startGameBtn.onclick = () => {
+            if (partyState.role !== "host" || partyState.started) return;
+            partyState.started = true;
+            publishRoomStatus("closed");
+            const players = partyState.players.slice();
+            connections.forEach(connection => {
+                if (connection.open) connection.send({ type: "LAUNCH_GAME", players });
+            });
+            updateLobbyUI();
+            setTimeout(() => redirectToGame(players, "host", players.length === 1), 150);
+        };
+
+        const notice = new URLSearchParams(window.location.search).get("notice");
+        if (notice === "host-left") startStatus.textContent = "The host ended the game.";
+        fetchOpenGames();
+        setInterval(() => {
+            if (!startScreen.classList.contains("hidden")) fetchOpenGames();
+        }, 6000);
+    </script>
+</body>
+
+</html>

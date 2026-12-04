@@ -1,0 +1,23 @@
+body {
+  margin: 0;
+  background: #0b192c;
+  color: #ffffff;
+  font-family: 'Courier New', monospace;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+}
+
+canvas {
+  border: 4px solid #e63946;
+  background: linear-gradient(#1d3557, #457b9d);
+  image-rendering: pixelated;
+}
+
+.controls {
+  margin-top: 10px;
+  font-size: 14px;
+  color: #a8dadc;
+}
